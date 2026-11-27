@@ -73,6 +73,17 @@ public:
         decoder->remove_pending_id(wait_id);
     }
 
+    uint32_t alloc_id() { return decoder->alloc_id(); }
+
+    bool set_pending_id(uint32_t id) { return decoder->set_pending_id(id); }
+
+    bool is_pending_id(uint32_t id) { return decoder->is_pending_id(id); }
+
+    template<typename... Args>
+    bool send_rpc_with_id(const MsgPack::str_t& method, const uint32_t id, Args&&... args) {
+        return decoder->send_call_with_id(CALL_MSG, method, id, std::forward<Args>(args)...);
+    }
+
     template<typename... Args>
     bool send_rpc(const MsgPack::str_t& method, uint32_t& wait_id, Args&&... args) {
         uint32_t msg_id;
