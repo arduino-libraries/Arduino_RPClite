@@ -116,6 +116,33 @@ void loop() {
 
 ```
 
+### Client Timeout
+A timeout can be set for client calls. No timeout is 0 (default).
+Include `#define RPCLITE_TIMEOUT_SUPPORT 1` before including `Arduino_RPClite.h` to enable the timeout feature.
+```cpp
+#define RPCLITE_TIMEOUT_SUPPORT 1
+#include <Arduino_RPClite.h>
+
+SerialTransport transport(Serial1);
+RPCClient client(transport);
+
+void setup() {
+    Serial.begin(115200);
+    client.setTimeout(1000);
+}
+
+void loop() {
+    NilResult result;
+    bool ok = client.call("slow_function", result);
+    if (!ok) {
+        Serial.print("Testing timeout. ERR code: ");
+        Serial.print(client.lastError.code);
+        Serial.print(" ERR trace: ");
+        Serial.println(client.lastError.traceback);
+    }
+}
+```
+
 ## RPC Buffer size
 The decoder buffer size can be set at compile time:
 ```cpp

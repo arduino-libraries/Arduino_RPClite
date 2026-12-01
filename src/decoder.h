@@ -19,11 +19,35 @@
 #include "rpclite_utils.h"
 #include "error.h"
 #include "request.h"
+#include "pending_tracker.h"
 
 using namespace RpcUtils::detail;
 
 #define MIN_RPC_BYTES   4
 
+/*
+ * THREAD SAFETY / PENDING-ID TRACKER
+ *
+ * The decoder does no locking. By default (RPCLITE_TIMEOUT_SUPPORT=0) it uses a
+ * NullPendingTracker: no shared state, nothing to protect, but unknown responses
+ * are not dropped (consume them with get_response() / drop_response()).
+ * When using a real tracker in a threading scenario, the pending list must be protected:
+ *
+ * A) Legacy API + self-locking tracker
+ *    Inject a thread-safe IPendingTracker via RpcDecoder(transport, tracker) and
+ *    keep using send_call(). The tracker's lock must be a leaf lock: short
+ *    sections, no calls into the decoder, never held while taking another lock.
+ *
+ * B) Separate RX/TX locks, no custom tracker
+ *    Guard every tracker access with the RX lock and use the split API:
+ *      under RX lock:  id = alloc_id(); pending().add(id);
+ *      under TX lock:  send_call_with_id(CALL_MSG, method, id, args...);
+ *      on failure, under RX lock:  pending().remove(id);
+ *    Do not use send_call() (it touches the tracker under the TX lock only).
+ *    Never nest the RX and TX locks.
+ *
+ * In both cases, a caller that stops waiting must call remove_pending_id(id).
+ */
 class IRpcDecoder {
 public:
     virtual ~IRpcDecoder() = default;
@@ -31,8 +55,13 @@ public:
     IRpcDecoder(const IRpcDecoder&) = delete;
     IRpcDecoder& operator=(const IRpcDecoder&) = delete;
 
+    uint32_t alloc_id() { return _msg_id++; }
+
+    IPendingTracker& pending() { return *_pending; }
+
+    // Low-level send: uses a caller-provided ID and touches neither _msg_id nor the tracker.
     template<typename... Args>
-    bool send_call(const int call_type, const MsgPack::str_t& method, uint32_t& msg_id, Args&&... args) {
+    bool send_call_with_id(const int call_type, const MsgPack::str_t& method, const uint32_t id, Args&&... args) {
 
         if (call_type!=CALL_MSG && call_type!=NOTIFY_MSG) return false;
 
@@ -40,9 +69,8 @@ public:
         packer.clear();
 
         if (call_type == CALL_MSG){
-            msg_id = _msg_id;
             MsgPack::arr_size_t call_size(REQUEST_SIZE);
-            packer.serialize(call_size, call_type, msg_id, method);
+            packer.serialize(call_size, call_type, id, method);
         } else {
             MsgPack::arr_size_t call_size(NOTIFY_SIZE);
             packer.serialize(call_size, call_type, method);
@@ -51,15 +79,26 @@ public:
         MsgPack::arr_size_t arg_size(sizeof...(args));
         packer.serialize(arg_size, std::forward<Args>(args)...);
 
-        if (send(reinterpret_cast<const uint8_t*>(packer.data()), packer.size()) == packer.size()){
-            if (call_type == CALL_MSG)
-            {
-                pending_id_list[pending_id_list_size++] = msg_id;
-                _msg_id++;
+        return send(reinterpret_cast<const uint8_t*>(packer.data()), packer.size()) == packer.size();
+    }
+
+    template<typename... Args>
+    bool send_call(const int call_type, const MsgPack::str_t& method, uint32_t& msg_id, Args&&... args) {
+
+        if (call_type!=CALL_MSG && call_type!=NOTIFY_MSG) return false;
+
+        if (call_type == CALL_MSG) {
+            msg_id = alloc_id();
+
+            if (!_pending->add(msg_id)) return false;
+            if (!send_call_with_id(call_type, method, msg_id, std::forward<Args>(args)...)) {
+                _pending->remove(msg_id);
+                return false;
             }
             return true;
         }
-        return false;
+
+        return send_call_with_id(call_type, method, 0, std::forward<Args>(args)...);
     }
 
 
@@ -304,30 +343,34 @@ public:
         _discarded_packets = 0;
         _dropped_bytes = 0;
         _msg_id = 0;
-        pending_id_list_size = 0;
+        _pending->clear();
     }
 
+    bool set_pending_id(uint32_t msg_id) {
+        return _pending->add(msg_id);
+    }
+
+    bool is_pending_id(uint32_t msg_id) {
+        return _pending->contains(msg_id);
+    }
+
+    // Atomic remove-if-present (see IPendingTracker::remove).
     bool remove_pending_id(uint32_t msg_id) {
-        for (size_t i = 0; i < pending_id_list_size; i++) {
-            if (pending_id_list[i] == msg_id) {
-                pending_id_list[i] = pending_id_list[--pending_id_list_size];
-                return true;
-            }
-        }
-        return false;
+        return _pending->remove(msg_id);
     }
 
     friend class RpcDecoderManager;
     friend class DecoderTester;
 
 protected:
-    IRpcDecoder(ITransport& transport, uint8_t* buffer, size_t capacity)
-        : _transport(&transport), _raw_buffer(buffer), _capacity(capacity) {}
+    IRpcDecoder(ITransport& transport, uint8_t* buffer, size_t capacity, IPendingTracker& pending)
+        : _transport(&transport), _raw_buffer(buffer), _capacity(capacity), _pending(&pending) {}
 
 private:
     ITransport* _transport;
     uint8_t* _raw_buffer;
     size_t _capacity;
+    IPendingTracker* _pending;
     size_t _bytes_stored = 0;
     int _packet_type = NO_MSG;
     size_t _packet_size = 0;
@@ -337,8 +380,6 @@ private:
     uint32_t _discarded_packets = 0;
     uint32_t _dropped_bytes = 0;
     bool auto_resync = true;
-    uint32_t pending_id_list[RPCLITE_MAX_PENDING_CALLS]{};
-    size_t pending_id_list_size = 0;
 
     int frameLength(const uint8_t* data, size_t size, size_t limit) {
         size_t pos = 0;
@@ -446,19 +487,6 @@ private:
         _bytes_stored -= size;
         return size;
     }
-
-    void set_pending_id(uint32_t msg_id) {
-        if (pending_id_list_size < RPCLITE_MAX_PENDING_CALLS) {
-            pending_id_list[pending_id_list_size++] = msg_id;
-        }
-    }
-
-    bool is_pending_id(uint32_t msg_id) const {
-        for (size_t i = 0; i < pending_id_list_size; i++) {
-            if (pending_id_list[i] == msg_id) return true;
-        }
-        return false;
-    }
 };
 
 template<size_t BufferSize = RPCLITE_DECODER_BUFFER_SIZE>
@@ -467,10 +495,24 @@ public:
     static constexpr size_t buffer_size = BufferSize;
 
 private:
+    // Default tracker: real (unlocked) PendingTracker when RPCLITE_TIMEOUT_SUPPORT is
+    // enabled, otherwise a NullPendingTracker (no tracking, no list storage).
+#if RPCLITE_TIMEOUT_SUPPORT
+    using DefaultTracker = PendingTracker<>;
+#else
+    using DefaultTracker = NullPendingTracker;
+#endif
+
     explicit RpcDecoder(ITransport& transport)
-        : IRpcDecoder(transport, _storage, BufferSize) {}
+        : IRpcDecoder(transport, _storage, BufferSize, _default_tracker) {}
+
+    // Inject a custom tracker (e.g. a mutex-guarded one). Must outlive the decoder.
+    // The default tracker stays unused.
+    RpcDecoder(ITransport& transport, IPendingTracker& tracker)
+        : IRpcDecoder(transport, _storage, BufferSize, tracker) {}
 
     uint8_t _storage[BufferSize]{};
+    DefaultTracker _default_tracker;
 
     friend class RpcDecoderManager;
     friend class DecoderTester;
