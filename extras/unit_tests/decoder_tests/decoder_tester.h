@@ -55,7 +55,7 @@ public:
   }
 
   size_t get_pending_id_list_size() {
-    return decoder.pending_id_list_size;
+    return RPCLITE_MAX_PENDING_CALLS;
   }
 
   void crop_bytes(size_t size, size_t offset){
@@ -84,15 +84,7 @@ public:
   }
 
   void reset() {
-    decoder._bytes_stored = 0;
-    decoder._packet_type = NO_MSG;
-    decoder._packet_size = 0;
-    decoder._response_offset = 0;
-    decoder._response_size = 0;
-    decoder._msg_id = 0;
-    decoder._discarded_packets = 0;
-    decoder._dropped_bytes = 0;
-    decoder.pending_id_list_size = 0;
+    decoder.reset();
   }
 
 };

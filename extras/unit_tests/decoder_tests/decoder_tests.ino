@@ -16,7 +16,7 @@
 // Shorthand
 MsgPack::Packer packer;
 DummyTransport dummy_transport(packer.data(), packer.size());
-RpcDecoder<>* decoder = RpcDecoderManager::getInstance().getDecoder(dummy_transport);
+RpcDecoder<>* decoder = (RpcDecoder<>*)RpcDecoderManager::getInstance().getDecoder(dummy_transport);
 DecoderTester tester(*decoder);
 
 void print_buf() {
