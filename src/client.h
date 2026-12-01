@@ -15,6 +15,7 @@
 #include "decoder.h"
 #include "decoder_manager.h"
 
+using NilResult = MsgPack::object::nil_t;
 
 class RPCClient {
     IRpcDecoder* decoder=nullptr;
@@ -29,12 +30,20 @@ public:
 
     operator bool() const {return decoder != nullptr;}
 
+    template<typename T = void>
     RPCClient& setTimeout(uint32_t value) {
+        static_assert(RpcUtils::detail::timeout_enabled || RpcUtils::detail::always_false<T>::value,
+                  "Timeouts need '#define RPCLITE_TIMEOUT_SUPPORT 1' before including Arduino_RPClite.h");
         timeout_ms = value;
         return *this;
     }
 
-    uint32_t getTimeout() const {return timeout_ms;}
+    template<typename T = void>
+    uint32_t getTimeout() const {
+        static_assert(RpcUtils::detail::timeout_enabled || RpcUtils::detail::always_false<T>::value,
+                  "Timeouts need '#define RPCLITE_TIMEOUT_SUPPORT 1' before including Arduino_RPClite.h");
+        return timeout_ms;
+    }
 
     template<typename... Args>
     void notify(const MsgPack::str_t& method, Args&&... args)  {
@@ -57,7 +66,7 @@ public:
         RpcError tmp_error;
         unsigned long start = millis();
         while (!get_response(msg_id_wait, result, tmp_error)) {
-            if (timeout_ms > 0 && millis() - start > timeout_ms) {
+            if (RpcUtils::detail::timeout_enabled && timeout_ms > 0 && millis() - start > timeout_ms) {
                 lastError.code = TIMEOUT_ERR;
                 lastError.traceback = "RPC call timed out";
                 cancel(msg_id_wait);

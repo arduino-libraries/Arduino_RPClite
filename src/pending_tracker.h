@@ -13,10 +13,6 @@
 
 #include <stdint.h>
 
-#ifndef RPCLITE_TIMEOUT_SUPPORT
-#define RPCLITE_TIMEOUT_SUPPORT 0
-#endif
-
 #ifndef RPCLITE_MAX_PENDING_CALLS
 #define RPCLITE_MAX_PENDING_CALLS  100
 #endif
