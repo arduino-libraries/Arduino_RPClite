@@ -11,7 +11,7 @@
   Open the Serial Monitor at 115200.
 */
 
-#define RPCLITE_TIMEOUT_SUPPORT 0
+#define RPCLITE_TIMEOUT_SUPPORT 1
 
 #include <Arduino_RPClite.h>
 
