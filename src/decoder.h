@@ -360,7 +360,6 @@ public:
     }
 
     friend class RpcDecoderManager;
-    friend class DecoderTester;
 
 protected:
     IRpcDecoder(ITransport& transport, uint8_t* buffer, size_t capacity, IPendingTracker& pending)
@@ -515,7 +514,6 @@ private:
     DefaultTracker _default_tracker;
 
     friend class RpcDecoderManager;
-    friend class DecoderTester;
 };
 
 #endif
