@@ -105,7 +105,7 @@ public:
     template<typename RType>
     bool get_response(const uint32_t msg_id, RType& result, RpcError& error) {
 
-        if (!response_queued()) return false;
+        if (!response_queued() || _response_id != msg_id) return false;
 
         MsgPack::Unpacker unpacker;
         unpacker.clear();
@@ -246,6 +246,10 @@ public:
 
     void parse_packet(size_t max_rpc_size = RPCLITE_REQUEST_BUFFER_SIZE){
 
+        if (response_queued() && !is_pending_id(_response_id)) {    // drop stale responses
+            drop_response();
+        }
+
         size_t offset = 0;
 
         if (packet_incoming()) {
@@ -254,7 +258,7 @@ public:
         } else if (response_queued() && _response_offset == 0) {
             _packet_size = _response_size;
             _packet_type = RESP_MSG;
-            return;;
+            return;
         }
 
         if (offset < _bytes_stored) {
@@ -275,12 +279,12 @@ public:
                 }
             if (offset == 0) { _packet_type=type; _packet_size=length; }
             if (type == RESP_MSG) {
-                _response_offset=offset; _response_size=length;
+                _response_offset = offset; _response_size = length; _response_id = msg_id;
                 if (!is_pending_id(msg_id)) {
                     drop_response();
                 }
             }
-            else _response_offset=offset+length;
+            else _response_offset = offset + length;
         }
 
     }
@@ -303,6 +307,7 @@ public:
         _packet_size = 0;
         _response_offset = 0;
         _response_size = 0;
+        _response_id = 0;
         _bytes_stored = 0;
         _transport->flush();
     }
@@ -375,6 +380,7 @@ private:
     size_t _packet_size = 0;
     size_t _response_offset = 0;
     size_t _response_size = 0;
+    uint32_t _response_id     = 0;
     uint32_t _msg_id = 0;
     uint32_t _discarded_packets = 0;
     uint32_t _dropped_bytes = 0;
@@ -468,6 +474,7 @@ private:
     void reset_response() {
         _response_offset = 0;
         _response_size = 0;
+        _response_id     = 0;
     }
 
     size_t consume(size_t size, size_t offset = 0) {
