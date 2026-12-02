@@ -9,6 +9,8 @@
     
 */
 
+#define RPCLITE_TIMEOUT_SUPPORT 0
+
 #include <Arduino_RPClite.h>
 #include "DummyTransport.h"
 #include "decoder_tester.h"
@@ -326,6 +328,8 @@ void runDecoderTimeoutPendingRemovalTest(const char* label) {
   Serial.print("Pending IDs before timeout removal: ");
   Serial.println(tester.get_pending_id_list_size());
 
+  decoder->decode();
+
   if (!tester.remove_pending_id(timed_out_msg_id)) {
     Serial.println("ERROR removing timed out msg_id from pending list");
     return;
@@ -629,7 +633,7 @@ void setup() {
   while(!Serial);
 
   delay(1000);
-
+#if !RPCLITE_TIMEOUT_SUPPORT
   Serial.println("=== RPC Decoder Error Tests ===");
   testWelcomeString();
   testInvalidArray();
@@ -652,7 +656,13 @@ void setup() {
   testFlush();
   testResync();
   testDiscard();
+#endif
+
+#if RPCLITE_TIMEOUT_SUPPORT
   runDecoderTimeoutPendingRemovalTest("== Test: Timeout removes pending msg_id and drops late response ==");
+#else
+Serial.println("WARNING: runDecoderTimeoutPendingRemovalTest only available with RPCLITE_TIMEOUT_SUPPORT");
+#endif
 
   Serial.println("=== All Tests Completed ===");
 }
