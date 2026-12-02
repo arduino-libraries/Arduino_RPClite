@@ -25,8 +25,8 @@
 #define RPCLITE_MAX_TRANSPORTS  3
 #endif
 
-#ifndef RPCLITE_MAX_PENDING_CALLS
-#define RPCLITE_MAX_PENDING_CALLS  10
+#ifndef RPCLITE_TIMEOUT_SUPPORT
+#define RPCLITE_TIMEOUT_SUPPORT 0
 #endif
 
 namespace RpcUtils {
@@ -226,6 +226,14 @@ auto invoke_with_tuple(F&& f, Tuple&& t, arx::stdx::index_sequence<I...>)
     -> decltype(f(std::get<I>(std::forward<Tuple>(t))...)) {
     return f(std::get<I>(std::forward<Tuple>(t))...);
 }
+
+///////////////////////////////
+/// --- timeout helpers --- ///
+///////////////////////////////
+constexpr bool timeout_enabled = (RPCLITE_TIMEOUT_SUPPORT != 0);
+
+template<typename>
+struct always_false : arx::stdx::false_type {};
 
 } // namespace detail
 } // namespace RpcUtils
